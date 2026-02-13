@@ -4,7 +4,7 @@ import type { DeviceProvider } from '../../device-connection';
 // https://developers.homebridge.io/#/characteristic/Active
 
 /**
- * @rifat/miio sometimes returns primitives and sometimes objects like { value: ... }.
+ * @takenek/miio sometimes returns primitives and sometimes objects like { value: ... }.
  * Normalize to a boolean for HomeKit.
  */
 function normalizeBoolean(raw: any): boolean {
@@ -98,7 +98,7 @@ export function add(
       }
 
       await device.run('set power', async (dev) => {
-        // @rifat/miio uses different method names depending on the model.
+        // @takenek/miio uses different method names depending on the model.
         // Try the common ones and fall back gracefully.
         if (typeof dev.setPower === 'function') {
           return dev.setPower(desiredOn);

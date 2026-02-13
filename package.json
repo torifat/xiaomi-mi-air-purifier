@@ -1,7 +1,7 @@
 {
   "displayName": "Xiaomi Mi Air Purifier",
   "name": "homebridge-xiaomi-mi-air-purifier",
-  "version": "2.0.10",
+  "version": "2.1.0",
   "description": "Homebridge plugin for Xiaomi Mi Air Purifier (miIO) with improved Wi-Fi reconnect stability.",
   "license": "Apache-2.0",
   "repository": {
@@ -24,37 +24,33 @@
     "lint": "eslint src/**/**.ts --max-warnings=0",
     "watch": "npm run build && npm link && nodemon",
     "build": "rimraf ./dist && tsc",
+    "prepare": "node ./scripts/postinstall.js",
     "prepublishOnly": "npm run lint && npm run build && pinst --disable",
-    "postinstall": "node ./scripts/postinstall.js",
     "postpublish": "pinst --enable"
   },
   "keywords": [
     "homebridge-plugin"
   ],
   "dependencies": {
-    "@rifat/miio": "^2.0.1"
+    "@takenek/miio": "git+https://github.com/takenek/miio.git"
   },
   "devDependencies": {
-    "@types/node": "^16.11.11",
-    "@typescript-eslint/eslint-plugin": "^5.5.0",
-    "@typescript-eslint/parser": "^5.5.0",
-    "eslint": "^8.2.0",
-    "eslint-config-prettier": "^8.3.0",
-    "homebridge": "^1.3.8",
-    "husky": "^7.0.4",
-    "lint-staged": "^12.1.2",
-    "nodemon": "^2.0.15",
-    "pinst": "^2.1.6",
-    "prettier": "^2.5.0",
-    "rimraf": "^3.0.2",
-    "ts-node": "^10.4.0",
-    "typescript": "^4.4.4"
+    "@types/node": "^22.0.0",
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "@typescript-eslint/parser": "^7.0.0",
+    "eslint": "^8.57.0",
+    "eslint-config-prettier": "^9.1.0",
+    "homebridge": "^1.8.0",
+    "husky": "^9.1.0",
+    "lint-staged": "^15.2.0",
+    "nodemon": "^3.1.0",
+    "pinst": "^3.0.0",
+    "prettier": "^3.3.0",
+    "rimraf": "^6.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.5.0"
   },
-  "husky": {
-    "hooks": {
-      "pre-commit": "lint-staged"
-    }
-  },
+  "husky": {},
   "lint-staged": {
     "*.ts": "eslint --cache --fix",
     "*.{ts,css,md}": "prettier --write"
