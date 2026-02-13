@@ -1,4 +1,4 @@
-import miio from '@rifat/miio';
+import miio from '@takenek/miio';
 import type { Logger } from 'homebridge';
 
 export interface DeviceProvider {
@@ -56,7 +56,7 @@ function asError(e: unknown): Error {
     return e;
   }
 
-  // Some libraries (including miio) occasionally reject with `undefined` / `null`.
+  // Some libraries (including @takenek/miio) occasionally reject with `undefined` / `null`.
   if (e === undefined) {
     return new Error('Unknown error (undefined)');
   }
@@ -228,7 +228,7 @@ export class MiioDeviceConnection implements DeviceProvider {
     // Best-effort ping: different miIO drivers expose different APIs.
     // We prefer a *real* network round-trip (not cached helpers).
     //
-    // NOTE: @rifat/miio sometimes rejects with `undefined`, so callers should
+    // NOTE: @takenek/miio sometimes rejects with `undefined`, so callers should
     // treat any error as a disconnect signal.
 
     let lastErr: unknown;
@@ -353,7 +353,7 @@ export class MiioDeviceConnection implements DeviceProvider {
       });
 
     try {
-      // NOTE: @rifat/miio has incomplete typings (often inferred as `{}`), which
+      // NOTE: @takenek/miio has incomplete typings (often inferred as `{}`), which
       // breaks strict TS builds when we try to access event methods like `.on(...)`.
       // Cast to `any` so we can attach listeners in a best-effort way.
       const dev: any = await withTimeout<any>(

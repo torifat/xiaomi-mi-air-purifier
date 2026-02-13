@@ -32,7 +32,7 @@
     "homebridge-plugin"
   ],
   "dependencies": {
-    "@rifat/miio": "^2.0.1"
+    "@takenek/miio": "git+https://github.com/takenek/miio.git"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
