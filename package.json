@@ -21,7 +21,7 @@
   },
   "main": "dist/index.js",
   "scripts": {
-    "lint": "eslint src/**/**.ts --max-warnings=0",
+    "lint": "eslint src/ --max-warnings=0",
     "watch": "npm run build && npm link && nodemon",
     "build": "rimraf ./dist && tsc",
     "prepare": "node ./scripts/postinstall.js",
@@ -35,10 +35,9 @@
     "@takenek/miio": "git+https://github.com/takenek/miio.git"
   },
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
     "@types/node": "^22.0.0",
-    "@typescript-eslint/eslint-plugin": "^7.0.0",
-    "@typescript-eslint/parser": "^7.0.0",
-    "eslint": "^8.57.0",
+    "eslint": "^9.0.0",
     "eslint-config-prettier": "^9.1.0",
     "homebridge": "^1.8.0",
     "husky": "^9.1.0",
@@ -48,7 +47,13 @@
     "prettier": "^3.3.0",
     "rimraf": "^6.0.0",
     "ts-node": "^10.9.0",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "typescript-eslint": "^8.0.0"
+  },
+  "overrides": {
+    "node-persist": {
+      "q": "1.5.1"
+    }
   },
   "husky": {},
   "lint-staged": {
