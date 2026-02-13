@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Postinstall hook for the plugin.
+ * Prepare hook for the plugin.
  *
  * Why this exists:
- * - The upstream project uses Husky for git hooks.
+ * - The project uses Husky for git hooks.
  * - When the plugin is installed as a dependency (npm i, Homebridge UI, etc.),
- *   there is usually **no .git directory**, so running `husky install` is pointless
+ *   there is usually **no .git directory**, so running husky is pointless
  *   and can break installs.
  *
  * This script only installs Husky hooks when:
@@ -31,7 +31,7 @@ function exists(p) {
 }
 
 (function main() {
-  // Workdir: the package root (where package.json sits.
+  // Workdir: the package root (where package.json sits).
   const pkgRoot = path.resolve(__dirname, '..');
 
   // If we're not in a git checkout, skip.
@@ -45,9 +45,9 @@ function exists(p) {
     return;
   }
 
-  // Run husky install (best-effort; do not fail install).
+  // Run husky (v9+: no arguments needed to initialize).
   try {
-    const res = spawnSync(huskyBin, ['install'], {
+    const res = spawnSync(huskyBin, [], {
       cwd: pkgRoot,
       stdio: 'inherit',
     });
@@ -55,10 +55,10 @@ function exists(p) {
     // Non-zero exit code: ignore (we don't want to break npm install).
     if (typeof res.status === 'number' && res.status !== 0) {
       // eslint-disable-next-line no-console
-      console.warn(`[postinstall] husky install exited with code ${res.status}, ignoring.`);
+      console.warn(`[prepare] husky exited with code ${res.status}, ignoring.`);
     }
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.warn(`[postinstall] Failed to run husky install, ignoring.`, e);
+    console.warn(`[prepare] Failed to run husky, ignoring.`, e);
   }
 })();

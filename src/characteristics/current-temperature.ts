@@ -22,9 +22,9 @@ export function add(
       .run(
         'get temperature',
         async (dev) => {
-		  const t = await dev.temperature();
-		  // Temperature can be { value: 23.4, unit: 'C' }
-		  cachedValue = Number(t?.value ?? t) || 0;
+          const t = await dev.temperature();
+          // Temperature can be { value: 23.4, unit: 'C' }
+          cachedValue = Number(t?.value ?? t) || 0;
           service.updateCharacteristic(characteristic, cachedValue);
         },
         { logFailure: false },
@@ -37,18 +37,19 @@ export function add(
         nextRefreshAfterMs = Date.now() + 10_000;
       });
   };
+
   // Re-attach event listeners after every reconnect.
   device.onConnected((dev) => {
     if (dev && typeof dev.on === 'function') {
       dev.on('temperatureChanged', ({ value }: any) => {
-	        cachedValue = Number(value) || 0;
-	        service.updateCharacteristic(characteristic, cachedValue);
-	      });
+        cachedValue = Number(value) || 0;
+        service.updateCharacteristic(characteristic, cachedValue);
+      });
     }
   });
 
-	  return service.getCharacteristic(characteristic).onGet(async () => {
-	    scheduleRefresh();
-	    return cachedValue;
-	  });
+  return service.getCharacteristic(characteristic).onGet(async () => {
+    scheduleRefresh();
+    return cachedValue;
+  });
 }

@@ -28,7 +28,7 @@ export function add(
             return false;
           }
           const raw = await dev.childLock();
-          return typeof raw === 'boolean' ? raw : !!raw?.value ?? !!raw;
+          return typeof raw === 'boolean' ? raw : !!(raw?.value ?? raw);
         },
         { logFailure: false },
       )

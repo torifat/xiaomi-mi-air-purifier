@@ -89,7 +89,9 @@ async function withTimeout<T>(p: Promise<T>, timeoutMs: number, label: string): 
       }),
     ]);
   } finally {
-    if (t) clearTimeout(t);
+    if (t) {
+      clearTimeout(t);
+    }
   }
 }
 
@@ -98,6 +100,14 @@ export class MiioDeviceConnection implements DeviceProvider {
   private device: any | null = null;
   private connecting: Promise<any> | null = null;
   private nextConnectAttemptAt = 0;
+
+  /**
+   * Monotonically increasing generation counter.
+   * Incremented every time a NEW connection is established. Prevents stale
+   * disconnect/close/error event handlers (from old devices) from invalidating
+   * a newer, healthy connection.
+   */
+  private connectionGen = 0;
 
   // Callbacks invoked after connect
   private readonly connectedCallbacks: Array<(device: any) => void> = [];
@@ -177,8 +187,12 @@ export class MiioDeviceConnection implements DeviceProvider {
   }
 
   private startKeepAlive(): void {
-    if (this.keepAliveTimer) return;
-    if (!this.opts.keepAliveIntervalMs || this.opts.keepAliveIntervalMs <= 0) return;
+    if (this.keepAliveTimer) {
+      return;
+    }
+    if (!this.opts.keepAliveIntervalMs || this.opts.keepAliveIntervalMs <= 0) {
+      return;
+    }
 
     // Announce keep-alive once per device. This helps verify that the option is
     // actually being applied from config.
@@ -194,7 +208,9 @@ export class MiioDeviceConnection implements DeviceProvider {
         const err = asError(e);
 
         // Avoid spamming logs while we're in the backoff window.
-        if (err.message.includes('reconnect delayed')) return;
+        if (err.message.includes('reconnect delayed')) {
+          return;
+        }
 
         this.log.warn(`[${this.name}] keepalive failed (${err.message}); will reconnect`);
         this.invalidate(err);
@@ -229,20 +245,32 @@ export class MiioDeviceConnection implements DeviceProvider {
 
     // 1) Generic miIO.info is widely supported and should always hit the network.
     if (typeof device.call === 'function') {
-      if (await tryCall(() => device.call('miIO.info', []))) return;
-      if (await tryCall(() => device.call('miIO.info'))) return;
+      if (await tryCall(() => device.call('miIO.info', []))) {
+        return;
+      }
+      if (await tryCall(() => device.call('miIO.info'))) {
+        return;
+      }
       // 2) Fallback to get_prop (common for air purifiers).
-      if (await tryCall(() => device.call('get_prop', ['power']))) return;
-      if (await tryCall(() => device.call('get_prop', 'power'))) return;
+      if (await tryCall(() => device.call('get_prop', ['power']))) {
+        return;
+      }
+      if (await tryCall(() => device.call('get_prop', 'power'))) {
+        return;
+      }
     }
 
     // 3) Model helpers (may still hit the network on many drivers).
     if (typeof device.getProperty === 'function') {
-      if (await tryCall(() => device.getProperty('power'))) return;
+      if (await tryCall(() => device.getProperty('power'))) {
+        return;
+      }
     }
 
     if (typeof device.power === 'function') {
-      if (await tryCall(() => device.power())) return;
+      if (await tryCall(() => device.power())) {
+        return;
+      }
     }
 
     // If no known ping method exists, or everything failed, throw so we can
@@ -254,54 +282,132 @@ export class MiioDeviceConnection implements DeviceProvider {
     throw new Error('No supported ping method found');
   }
 
-  private handleDisconnect(reason: string, err?: unknown): void {
+  /**
+   * Best-effort device cleanup. Destroys the miIO session and its underlying socket.
+   * Also removes all event listeners to prevent memory leaks from old connections.
+   * Safe to call with null/undefined.
+   */
+  private destroyDevice(dev: any): void {
+    if (!dev) {
+      return;
+    }
+    try {
+      if (typeof dev.removeAllListeners === 'function') {
+        dev.removeAllListeners();
+      }
+    } catch {
+      // Ignore cleanup failures.
+    }
+    try {
+      if (typeof dev.destroy === 'function') {
+        dev.destroy();
+      }
+    } catch {
+      // Ignore cleanup failures.
+    }
+    try {
+      if (dev.socket && typeof dev.socket.destroy === 'function') {
+        dev.socket.destroy();
+      }
+    } catch {
+      // Ignore cleanup failures.
+    }
+  }
+
+  private handleDisconnect(gen: number, reason: string, err?: unknown): void {
+    // Only act if the event matches the current connection generation.
+    // Without this guard, a late event from an old (destroyed) device could
+    // invalidate a newer, healthy connection.
+    if (gen !== this.connectionGen) {
+      return;
+    }
+
     const msg = err ? `${reason} (${asError(err).message})` : reason;
     this.log.warn(`[${this.name}] miIO session disconnected: ${msg}; will reconnect`);
     this.invalidate(err);
   }
 
-  private async connectOnce(): Promise<any> {
-    // Establish a fresh miIO session (guard with connect timeout).
-		// NOTE: @rifat/miio has incomplete typings (often inferred as `{}`), which breaks strict TS builds
-		// when we try to access event methods like `.on(...)`.
-		// Cast to `any` so we can attach listeners in a best-effort way.
-		const dev: any = await withTimeout<any>(
-			(miio.device({ address: this.address, token: this.token }) as Promise<any>),
-      this.opts.connectTimeoutMs,
-      `[${this.name}] connect`,
-    );
+  private async connectOnce(gen: number): Promise<any> {
+    // Track whether the connection attempt timed out. If it did, and the
+    // underlying miio.device() promise resolves later, we destroy the resulting
+    // "zombie" device to prevent socket/resource leaks.
+    let timedOut = false;
 
-    // Some miio implementations expose .on(). Attach best-effort lifecycle listeners.
-    if (dev && typeof dev.on === 'function') {
-      dev.on('disconnect', () => this.handleDisconnect('disconnect'));
-      dev.on('close', () => this.handleDisconnect('close'));
-      dev.on('error', (e: unknown) => this.handleDisconnect('error', e));
+    const rawPromise = miio.device({
+      address: this.address,
+      token: this.token,
+    }) as Promise<any>;
+
+    // Safety net: destroy zombie connections that resolve after a timeout.
+    rawPromise
+      .then((dev) => {
+        if (timedOut) {
+          this.log.debug(
+            `[${this.name}] Destroying zombie miIO session (connected after timeout)`,
+          );
+          this.destroyDevice(dev);
+        }
+      })
+      .catch(() => {
+        /* swallow — the main path handles the error */
+      });
+
+    try {
+      // NOTE: @rifat/miio has incomplete typings (often inferred as `{}`), which
+      // breaks strict TS builds when we try to access event methods like `.on(...)`.
+      // Cast to `any` so we can attach listeners in a best-effort way.
+      const dev: any = await withTimeout<any>(
+        rawPromise,
+        this.opts.connectTimeoutMs,
+        `[${this.name}] connect`,
+      );
+
+      // Attach best-effort lifecycle listeners scoped to this connection generation.
+      // If the device fires these events after a newer connection is established,
+      // the generation check in handleDisconnect() will ignore them.
+      if (dev && typeof dev.on === 'function') {
+        dev.on('disconnect', () => this.handleDisconnect(gen, 'disconnect'));
+        dev.on('close', () => this.handleDisconnect(gen, 'close'));
+        dev.on('error', (e: unknown) => this.handleDisconnect(gen, 'error', e));
+      }
+
+      return dev;
+    } catch (e) {
+      // Mark as timed out so the cleanup handler above can destroy
+      // the device if/when it eventually connects.
+      timedOut = true;
+      throw e;
     }
-
-    return dev;
   }
 
   private invalidate(_err?: unknown): void {
-    try {
-      if (this.device) {
-        // Try to tear down underlying resources (best effort).
-        if (typeof this.device.destroy === 'function') this.device.destroy();
-        if (this.device.socket && typeof this.device.socket.destroy === 'function') this.device.socket.destroy();
-      }
-    } catch {
-      // Ignore cleanup failures.
-    }
-
+    const dev = this.device;
     this.device = null;
     this.connecting = null;
+    this.destroyDevice(dev);
   }
 
   private async getDevice(): Promise<any> {
     // Reuse existing session if present.
-    if (this.device) return this.device;
+    if (this.device) {
+      return this.device;
+    }
 
-    // Reuse in-flight connect attempt.
-    if (this.connecting) return await this.connecting;
+    // Reuse in-flight connect attempt (with a safety timeout to prevent
+    // infinite hangs if the inner promise somehow stalls).
+    if (this.connecting) {
+      try {
+        return await withTimeout(
+          this.connecting,
+          this.opts.connectTimeoutMs + 2000,
+          `[${this.name}] wait for in-flight connect`,
+        );
+      } catch {
+        // The in-flight promise is stuck or failed. Clear it and fall through
+        // to start a fresh connection attempt.
+        this.connecting = null;
+      }
+    }
 
     const now = Date.now();
     if (now < this.nextConnectAttemptAt) {
@@ -309,8 +415,11 @@ export class MiioDeviceConnection implements DeviceProvider {
       throw new Error(`[${this.name}] reconnect delayed (${waitMs}ms remaining)`);
     }
 
+    // Increment generation for the new connection.
+    const gen = ++this.connectionGen;
+
     // Start new connect attempt.
-    this.connecting = this.connectOnce();
+    this.connecting = this.connectOnce(gen);
 
     try {
       const dev = await this.connecting;
