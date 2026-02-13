@@ -5,8 +5,8 @@ import {
   AccessoryConfig,
   AccessoryPlugin,
 } from 'homebridge';
-import miio from '@rifat/miio';
-import { retry, isDefined } from './utils';
+import { isDefined } from './utils';
+import { MiioDeviceConnection } from './device-connection';
 import { add as addActive } from './characteristics/air-purifier/active';
 import { add as addCurrentAirPurifierState } from './characteristics/air-purifier/current-air-purifier-state';
 import { add as addTargetAirPurifierState } from './characteristics/air-purifier/target-air-purifier-state';
@@ -22,9 +22,27 @@ import { add as addPm2_5Density } from './characteristics/pm2_5-density';
 import { add as addCurrentTemperature } from './characteristics/current-temperature';
 import { add as addCurrentRelativeHumidity } from './characteristics/current-relative-humidity';
 
-// TODO: Add this under "Advanced Settings"
-// Try to connect to the device after RETRY_DELAY ms delay in case of failure
-const RETRY_DELAY = 5000;
+// Log the plugin version once per Homebridge process.
+// Homebridge instantiates this class once per configured accessory.
+// Without this guard, the version line would be printed multiple times.
+const PLUGIN_VERSION: string = (() => {
+  try {
+    // NOTE: at runtime this file lives in dist/, so "../package.json" resolves correctly.
+    // We keep this as require() to avoid TypeScript JSON module settings.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('../package.json').version as string;
+  } catch {
+    return 'unknown';
+  }
+})();
+
+let DID_LOG_PLUGIN_VERSION = false;
+
+// Advanced/defensive defaults (can be overridden in config)
+const DEFAULT_RETRY_DELAY_MS = 5000;
+const DEFAULT_OPERATION_TIMEOUT_MS = 3500;
+const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
+const DEFAULT_KEEPALIVE_INTERVAL_MS = 0;
 
 export interface XiaomiMiAirPurifierAccessoryConfig extends AccessoryConfig {
   token: string;
@@ -35,6 +53,12 @@ export interface XiaomiMiAirPurifierAccessoryConfig extends AccessoryConfig {
   enableFanSpeedControl: boolean;
   enableChildLockControl: boolean;
   filterChangeThreshold: number;
+
+  // Advanced connection behaviour (optional)
+  reconnectDelayMs?: number;
+  operationTimeoutMs?: number;
+  connectTimeoutMs?: number;
+  keepAliveIntervalMs?: number;
 }
 
 function isValidConfig(
@@ -44,8 +68,11 @@ function isValidConfig(
 }
 
 export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
-  private readonly name?: string;
+  private readonly name: string;
   protected readonly config?: XiaomiMiAirPurifierAccessoryConfig;
+
+  // Single-device connection manager (per accessory)
+  private readonly device?: MiioDeviceConnection;
 
   private readonly airPurifierService?: Service;
   private readonly accessoryInformationService?: Service;
@@ -54,14 +81,22 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
   private readonly temperatureSensorService?: Service;
   private readonly humiditySensorService?: Service;
 
-  private connection?: Promise<any>;
-  protected readonly maybeDevice?: Promise<any>;
-
   constructor(
     protected readonly log: Logger,
     config: AccessoryConfig,
     protected readonly api: API,
   ) {
+    // Print plugin version once per Homebridge process to simplify debugging.
+    // (Especially useful when multiple local builds are being installed.)
+    if (!DID_LOG_PLUGIN_VERSION) {
+      DID_LOG_PLUGIN_VERSION = true;
+      this.log.info(`[homebridge-xiaomi-mi-air-purifier] Plugin version: v${PLUGIN_VERSION}`);
+    }
+
+    // Always set a name to keep TypeScript strict mode happy.
+    // (Homebridge normally provides it, but treat it defensively.)
+    this.name = (config as any).name ?? 'Xiaomi Mi Air Purifier';
+
     if (isValidConfig(config)) {
       this.config = config;
 
@@ -71,32 +106,43 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
           HumiditySensor,
           AirQualitySensor,
           TemperatureSensor,
+          FilterMaintenance,
           AccessoryInformation,
         },
         Characteristic,
       } = api.hap;
 
+      // Use the validated (configured) name.
       this.name = config.name;
-      this.maybeDevice = this.connect(config).then((device) => {
-        log.info(`Connected to "${this.name}" @ ${config.address}!`);
-        return device;
-      });
+
+      // Create a robust per-device connection manager.
+      // This fixes the common issue where one purifier "freezes" after a brief Wi‑Fi drop
+      // and only a Homebridge restart would recover it.
+      const device = new MiioDeviceConnection(
+        this.log,
+        this.name,
+        config.address,
+        config.token,
+        {
+          retryDelayMs: config.reconnectDelayMs ?? DEFAULT_RETRY_DELAY_MS,
+          operationTimeoutMs: config.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS,
+          connectTimeoutMs: config.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
+          keepAliveIntervalMs: config.keepAliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS,
+        },
+      );
+      this.device = device;
 
       // Air Purifier Service
       // Required characteristics
       this.airPurifierService = new AirPurifier(this.name);
-      addActive(
-        this.maybeDevice,
-        this.airPurifierService,
-        Characteristic.Active,
-      );
+      addActive(device, this.airPurifierService, Characteristic.Active);
       addCurrentAirPurifierState(
-        this.maybeDevice,
+        device,
         this.airPurifierService,
         Characteristic.CurrentAirPurifierState,
       );
       addTargetAirPurifierState(
-        this.maybeDevice,
+        device,
         this.airPurifierService,
         Characteristic.TargetAirPurifierState,
       );
@@ -104,7 +150,7 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
       // Optional characteristics
       if (config.enableFanSpeedControl) {
         addRotationSpeed(
-          this.maybeDevice,
+          device,
           this.airPurifierService,
           Characteristic.RotationSpeed,
         );
@@ -112,7 +158,7 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
 
       if (config.enableChildLockControl) {
         addLockPhysicalControls(
-          this.maybeDevice,
+          device,
           this.airPurifierService,
           Characteristic.LockPhysicalControls,
         );
@@ -124,27 +170,35 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
           `Air Quality on ${this.name}`,
         );
         addAirQuality(
-          this.maybeDevice,
+          device,
           this.airQualitySensorService,
           Characteristic.AirQuality,
         );
         addPm2_5Density(
-          this.maybeDevice,
+          device,
           this.airQualitySensorService,
           Characteristic.PM2_5Density,
         );
+
+        // FilterMaintenance service is the correct HomeKit place for filter characteristics.
+        // (Previously this plugin incorrectly attached these to AirQualitySensor.)
+        this.filterMaintenanceService = new FilterMaintenance(
+          `Filter on ${this.name}`,
+        );
+
         addFilterLifeLevel(
-          this.maybeDevice,
-          this.airQualitySensorService,
+          device,
+          this.filterMaintenanceService,
           Characteristic.FilterLifeLevel,
         );
         addFilterChangeIndication(
-          this.maybeDevice,
-          this.airQualitySensorService,
+          device,
+          this.filterMaintenanceService,
           Characteristic.FilterChangeIndication,
           {
+            // Use nullish-coalescing instead of bitwise OR.
             filterChangeThreshold:
-              config.filterChangeThreshold | DEFAULT_FILTER_CHANGE_THRESHOLD,
+              config.filterChangeThreshold ?? DEFAULT_FILTER_CHANGE_THRESHOLD,
           },
         );
       }
@@ -156,7 +210,7 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
         );
 
         addCurrentTemperature(
-          this.maybeDevice,
+          device,
           this.temperatureSensorService,
           Characteristic.CurrentTemperature,
         );
@@ -168,7 +222,7 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
           `Humidity on ${this.name}`,
         );
         addCurrentRelativeHumidity(
-          this.maybeDevice,
+          device,
           this.humiditySensorService,
           Characteristic.CurrentRelativeHumidity,
         );
@@ -184,22 +238,6 @@ export class XiaomiMiAirPurifierAccessory implements AccessoryPlugin {
     } else {
       log.error('Your must provide IP address and token of the Air Purifier.');
     }
-  }
-
-  connect(config) {
-    if (!this.connection) {
-      this.connection = new Promise((resolve) => {
-        const { address, token } = config;
-        // Now keeps retrying forever.
-        // Maybe can add a max retries number as an option
-        retry(() => miio.device({ address, token }), RETRY_DELAY)
-          .then(resolve)
-          .catch((e) => {
-            this.log.error('Error occurred during retry:', e);
-          });
-      });
-    }
-    return this.connection;
   }
 
   /*

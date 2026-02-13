@@ -58,19 +58,56 @@
         "type": "boolean",
         "default": false,
         "description": "Allows you to lock/unlock the physical control."
+      },
+      "reconnectDelayMs": {
+        "title": "Reconnect delay (ms)",
+        "type": "integer",
+        "default": 5000,
+        "minimum": 500,
+        "maximum": 60000,
+        "description": "How often Homebridge should retry connecting when the device is unreachable."
+      },
+      "operationTimeoutMs": {
+        "title": "Operation timeout (ms)",
+        "type": "integer",
+        "default": 3500,
+        "minimum": 500,
+        "maximum": 20000,
+        "description": "Timeout for a single device request. Prevents the accessory from getting stuck after Wi‑Fi drops."
+      },
+      "connectTimeoutMs": {
+        "title": "Connect timeout (ms)",
+        "type": "integer",
+        "default": 5000,
+        "minimum": 500,
+        "maximum": 30000,
+        "description": "Timeout for establishing the miIO session (initial handshake)."
+      },
+      "keepAliveIntervalMs": {
+        "title": "Keep-alive interval (ms)",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 600000,
+        "description": "Optional ping interval to detect power-off / Wi‑Fi drops earlier. Set to 0 to disable."
       }
     }
   },
   "layout": [
-    { "key": "name" },
+    {
+      "key": "name"
+    },
     {
       "type": "flex",
       "flex-flow": "row wrap",
-      "items": ["address", "token"]
+      "items": [
+        "address",
+        "token"
+      ]
     },
     {
       "type": "help",
-      "helpvalue": "Please check the <a target='_blank' href='https://github.com/torifat/xiaomi-mi-air-purifier#getting-a-token'>README</a> for instruction about how to get a <em>token</em>."
+      "helpvalue": "Please check the <a target='_blank' href='https://github.com/takenek/xiaomi-mi-air-purifier#getting-a-token'>README</a> for instruction about how to get a <em>token</em>."
     },
     {
       "type": "section",
@@ -78,9 +115,15 @@
       "expandable": true,
       "expanded": true,
       "items": [
-        { "key": "enableAirQuality" },
-        { "key": "enableTemperature" },
-        { "key": "enableHumidity" }
+        {
+          "key": "enableAirQuality"
+        },
+        {
+          "key": "enableTemperature"
+        },
+        {
+          "key": "enableHumidity"
+        }
       ]
     },
     {
@@ -89,9 +132,27 @@
       "expandable": true,
       "expanded": false,
       "items": [
-        { "key": "filterChangeThreshold" },
-        { "key": "enableFanSpeedControl" },
-        { "key": "enableChildLockControl" }
+        {
+          "key": "filterChangeThreshold"
+        },
+        {
+          "key": "enableFanSpeedControl"
+        },
+        {
+          "key": "enableChildLockControl"
+        },
+        {
+          "key": "reconnectDelayMs"
+        },
+        {
+          "key": "operationTimeoutMs"
+        },
+        {
+          "key": "connectTimeoutMs"
+        },
+        {
+          "key": "keepAliveIntervalMs"
+        }
       ]
     }
   ]

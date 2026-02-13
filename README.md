@@ -64,11 +64,19 @@ Add this to your homebridge config.json file.
       "filterChangeThreshold": 5,
       "enableFanSpeedControl": true,
       "enableChildLockControl": true,
+      "operationTimeoutMs": 3500,
+      "connectTimeoutMs": 5000,
+      "reconnectDelayMs": 5000,
+      "keepAliveIntervalMs": 0,
       "accessory": "XiaomiMiAirPurifier"
     }
   ]
 }
-```
+````
+
+**Notes**
+- The plugin only knows a device is offline when it tries to talk to it. If you want earlier detection (e.g., you unplug the purifier and want the plugin to notice without any HomeKit command), set `keepAliveIntervalMs` (e.g., `60000` for 60s). Use `0` to disable.
+- `connectTimeoutMs` controls the initial miIO handshake timeout; `operationTimeoutMs` controls individual commands.
 
 ## HomeKit pairing
 
